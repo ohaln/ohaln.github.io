@@ -200,8 +200,8 @@ async function ensureAudio() {
   if (!ctx) {
     ctx = new (window.AudioContext || window.webkitAudioContext)();
     comp = ctx.createDynamicsCompressor();
-    comp.threshold.value = -14; comp.knee.value = 12; comp.ratio.value = 8; comp.attack.value = 0.003; comp.release.value = 0.15;
-    master = ctx.createGain(); master.gain.value = 1.35;
+    comp.threshold.value = -20; comp.knee.value = 12; comp.ratio.value = 8; comp.attack.value = 0.003; comp.release.value = 0.15;
+    master = ctx.createGain(); master.gain.value = 1.7;
     comp.connect(master);
     master.connect(ctx.destination);
   }
@@ -222,9 +222,18 @@ async function playAlarm(n) {
       g.gain.setValueAtTime(0.001, t0); g.gain.linearRampToValueAtTime(peak, t0 + atk); g.gain.exponentialRampToValueAtTime(0.001, t0 + dur);
       o.connect(g); g.connect(comp); o.start(t0); o.stop(t0 + dur + 0.02);
     };
-    if (n === 1) { tone('sine', 659.25, t, .48, .85, .025); tone('triangle', 523.25, t + .24, .68, .85, .025); }
-    else if (n === 2) { [0, .21].forEach(o => tone('triangle', 1100, t + o, .15, .95, .012)); }
-    else if (n === 3) { [0, .23, .46].forEach(o => { tone('sawtooth', 560, t + o, .18, .8, .015); tone('square', 598, t + o, .18, .8, .015); }); }
+    if (n === 1) {          // « ding-dong » doublé, ondes riches
+      [0, 1].forEach(r => [[880, 0], [660, .36]].forEach(([f, o]) => {
+        const t0 = t + r * 1.0 + o;
+        tone('square', f, t0, .55, .55, .01); tone('sine', f, t0, .6, 1, .01); tone('sine', f * 2, t0, .45, .6, .01);
+      }));
+    }
+    else if (n === 2) {     // 4 bips aigus perçants
+      [0, .27, .54, .81].forEach(o => { tone('square', 1200, t + o, .19, .95, .008); tone('sawtooth', 1210, t + o, .19, .6, .008); });
+    }
+    else if (n === 3) {     // 3 buzzers longs et graves
+      [0, .45, .9].forEach(o => { tone('sawtooth', 220, t + o, .36, 1, .01); tone('square', 233, t + o, .36, .9, .01); tone('square', 440, t + o, .36, .5, .01); });
+    }
     else if (n === 4) { for (let i = 0; i < 5; i++) { tone('sawtooth', 330, t + i * .15, .125, .9, .01); tone('square', 485, t + i * .15, .125, .9, .01); } }
     else {
       const dur = 4, o1 = ctx.createOscillator(), o2 = ctx.createOscillator(), g = ctx.createGain();
@@ -243,7 +252,7 @@ async function playAlarm(n) {
 }
 
 const wait = ms => new Promise(r => setTimeout(r, ms));
-const DUR = { 1: .95, 2: .4, 3: .7, 4: .8, 5: 4.1 };
+const DUR = { 1: 1.95, 2: 1.25, 3: 1.3, 4: .8, 5: 4.1 };
 function closeMicOnly() {
   cancelAnimationFrame(raf);
   if (micStream) { micStream.getTracks().forEach(t => t.stop()); micStream = null; }
@@ -266,7 +275,7 @@ async function rebuildCtx() {          // contexte audio bloqué par iOS : on en
 }
 // Pendant l'alarme, le micro est libéré : iOS rend alors la sortie à l'enceinte Bluetooth
 async function alarm(n) {
-  if (!listening) return playAlarm(n);
+  if (!listening) { unlockSpeech(); return announce(n); }
   if (paused) return;
   paused = true;
   const tm = $('timer');
@@ -275,8 +284,8 @@ async function alarm(n) {
     tm.className = 'show'; tm.innerHTML = ico('volume') + 'Alarme en cours';
     await wait(700);
     if (!(await ensureRunning())) await rebuildCtx();
-    await playAlarm(n);
-    await wait(DUR[n] * 1000 + 350);
+    await announce(n);
+    await wait(300);
     if (!listening) return;
     applySession();
     if (!(await ensureRunning())) await rebuildCtx();
@@ -286,6 +295,37 @@ async function alarm(n) {
   } catch (e) {
     console.error(e); banner("Le micro n'a pas pu redémarrer. Relance l'écoute."); stopMic();
   } finally { paused = false; }
+}
+// --- Voix d'avertissement ---
+function speechText(n) {
+  if (n >= 5) return "Avertissement numéro 5. C'est l'heure du rangement !";
+  const left = 5 - n;
+  return `Avertissement numéro ${n}. Attention, plus que ${left} avant le rangement.`;
+}
+function speak(n) {
+  return new Promise(resolve => {
+    try {
+      const synth = window.speechSynthesis;
+      if (!synth) return resolve();
+      synth.cancel();
+      const u = new SpeechSynthesisUtterance(speechText(n));
+      u.lang = 'fr-FR'; u.rate = 0.92; u.pitch = 1; u.volume = 1;
+      const v = synth.getVoices().find(x => x.lang && x.lang.toLowerCase().startsWith('fr'));
+      if (v) u.voice = v;
+      const done = () => { clearTimeout(guard); resolve(); };
+      const guard = setTimeout(done, 12000);
+      u.onend = u.onerror = done;
+      synth.speak(u);
+    } catch (e) { resolve(); }
+  });
+}
+function unlockSpeech() {            // à appeler dans un geste utilisateur : autorise la voix sur iOS
+  try { const u = new SpeechSynthesisUtterance(' '); u.volume = 0; window.speechSynthesis.speak(u); } catch (e) {}
+}
+async function announce(n) {         // son d'alarme, puis voix
+  await playAlarm(n);
+  await wait(DUR[n] * 1000 + 250);
+  await speak(n);
 }
 const EMOJI = { idle: '😴', green: '😊', yellow: '😐', orange: '😬', red: '🙉', siren: '🚨' };
 function setState(s, title, sub) {
@@ -325,7 +365,7 @@ document.addEventListener('visibilitychange', () => {
 });
 
 async function startMic() {
-  banner();
+  banner(); unlockSpeech();
   try {
     await ensureAudio(); await lockScreen();
     applySession();
