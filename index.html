@@ -340,6 +340,7 @@ function speakApple(n) {
     try {
       const synth = window.speechSynthesis;
       if (!synth) return resolve(false);
+      setSession('auto');                      // état d'origine d'iOS : c'est lui qui laisse parler la voix
       if (synth.paused) synth.resume();
       const u = new SpeechSynthesisUtterance(speechText(n));
       window._speechU = u;                      // garde une référence : Safari coupe sinon la voix
@@ -347,7 +348,7 @@ function speakApple(n) {
       if (speechVoice) u.voice = speechVoice;
       let started = false, finished = false;
       const end = ok => { if (finished) return; finished = true; clearTimeout(w); clearTimeout(g); resolve(ok); };
-      const w = setTimeout(() => { if (!started && !synth.speaking) { try { synth.cancel(); } catch (e) {} end(false); } }, 2000);
+      const w = setTimeout(() => { if (!started) { try { synth.cancel(); } catch (e) {} end(false); } }, 1800);
       const g = setTimeout(() => end(true), 15000);
       u.onstart = () => { started = true; };
       u.onend = () => end(true);
@@ -357,6 +358,8 @@ function speakApple(n) {
   });
 }
 async function speak(n) {
+  if (await speakApple(n)) return;
+  await wait(300);                           // 2e essai : iOS rate parfois le 1er après le micro
   if (await speakApple(n)) return;
   banner("Voix Apple indisponible : voix de secours utilisée.", 'info');
   await speakClip(n);
@@ -420,6 +423,7 @@ async function startMic() {
   }
 }
 function stopMic() {
+  unlockSpeech();
   listening = false; cancelAnimationFrame(raf); smooth = 0; overSince = null;
   if (wakeLock) { wakeLock.release().catch(() => {}); wakeLock = null; }
   if (micStream) { micStream.getTracks().forEach(t => t.stop()); micStream = null; }
