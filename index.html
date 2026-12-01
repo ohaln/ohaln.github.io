@@ -207,10 +207,14 @@ async function ensureAudio() {
   if (!ctx) {
     ctx = new (window.AudioContext || window.webkitAudioContext)();
     comp = ctx.createDynamicsCompressor();
-    comp.threshold.value = -20; comp.knee.value = 12; comp.ratio.value = 8; comp.attack.value = 0.003; comp.release.value = 0.15;
-    master = ctx.createGain(); master.gain.value = 1.7;
+    comp.threshold.value = -28; comp.knee.value = 6; comp.ratio.value = 20; comp.attack.value = 0.002; comp.release.value = 0.12;
+    master = ctx.createGain(); master.gain.value = 3;
     comp.connect(master);
-    master.connect(ctx.destination);
+    // Écrêtage doux : ajoute de la puissance perçue sans que ça sature trop
+    const shaper = ctx.createWaveShaper(), curve = new Float32Array(1024);
+    for (let i = 0; i < 1024; i++) { const x = i / 512 - 1; curve[i] = Math.tanh(x * 2.2) / Math.tanh(2.2); }
+    shaper.curve = curve; shaper.oversample = '2x';
+    master.connect(shaper); shaper.connect(ctx.destination);
   }
   if (ctx.state !== 'running') await Promise.race([ctx.resume(), new Promise(r => setTimeout(r, 600))]);
 }
@@ -314,7 +318,7 @@ async function speakClip(n) {
     const bin = atob(VOICE_B64[Math.min(5, n)]), bytes = new Uint8Array(bin.length);
     for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
     const buf = await new Promise((ok, ko) => ctx.decodeAudioData(bytes.buffer, ok, ko));
-    const g = ctx.createGain(); g.gain.value = 1.4; g.connect(comp);
+    const g = ctx.createGain(); g.gain.value = 2; g.connect(comp);
     const src = ctx.createBufferSource(); src.buffer = buf; src.connect(g);
     await new Promise(done => {
       const guard = setTimeout(done, buf.duration * 1000 + 1500);
