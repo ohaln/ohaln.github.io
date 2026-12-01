@@ -281,27 +281,31 @@ async function rebuildCtx() {          // contexte audio bloqué par iOS : on en
   ctx = null; await ensureAudio(); await ensureRunning();
 }
 // Pendant l'alarme, le micro est libéré : iOS rend alors la sortie à l'enceinte Bluetooth
+const withTimeout = (p, ms) => Promise.race([p, new Promise((_, no) => setTimeout(() => no(new Error('timeout')), ms))]);
+let alarmGen = 0;                      // identifie l'alarme en cours : une vieille alarme ne peut plus rien casser
 async function alarm(n) {
   if (!listening) { unlockSpeech(); return announce(n); }
   if (paused) return;
   paused = true;
+  const my = ++alarmGen, live = () => my === alarmGen && listening;
   const tm = $('timer');
   try {
     closeMicOnly(); setSession('playback');
     tm.className = 'show'; tm.innerHTML = ico('volume') + 'Alarme en cours';
-    await wait(700);
+    await wait(700); if (!live()) return;
     if (!(await ensureRunning())) await rebuildCtx();
-    await announce(n);
-    await wait(300);
-    if (!listening) return;
+    await Promise.race([announce(n), wait(25000)]);   // jamais plus de 25 s
+    await wait(300); if (!live()) return;
     applySession();
     if (!(await ensureRunning())) await rebuildCtx();
-    await openMic();
-    if (!(await ensureRunning())) { await rebuildCtx(); closeMicOnly(); await openMic(); }
+    await withTimeout(openMic(), 6000);               // getUserMedia ne peut plus rester bloqué
+    if (!live()) { if (!listening) closeMicOnly(); return; }
+    if (!(await ensureRunning())) { await rebuildCtx(); closeMicOnly(); await withTimeout(openMic(), 6000); }
     smooth = 0; overSince = null; lastAlert = Date.now(); tm.className = ''; loop();
   } catch (e) {
-    console.error(e); banner("Le micro n'a pas pu redémarrer. Relance l'écoute."); stopMic();
-  } finally { paused = false; }
+    console.error(e);
+    if (my === alarmGen) { banner("Le micro n'a pas pu redémarrer. Appuie sur « Démarrer l'écoute »."); stopMic(); }
+  } finally { if (my === alarmGen) paused = false; }
 }
 // --- Voix d'avertissement : clips audio intégrés, joués par Web Audio (même chemin que les alarmes) ---
 async function speakClip(n) {
@@ -407,7 +411,7 @@ document.addEventListener('visibilitychange', () => {
 });
 
 async function startMic() {
-  banner(); unlockSpeech();
+  banner(); unlockSpeech(); alarmGen++; paused = false;
   try {
     await ensureAudio(); await lockScreen();
     applySession();
@@ -423,7 +427,7 @@ async function startMic() {
   }
 }
 function stopMic() {
-  unlockSpeech();
+  unlockSpeech(); alarmGen++; paused = false;
   listening = false; cancelAnimationFrame(raf); smooth = 0; overSince = null;
   if (wakeLock) { wakeLock.release().catch(() => {}); wakeLock = null; }
   if (micStream) { micStream.getTracks().forEach(t => t.stop()); micStream = null; }
