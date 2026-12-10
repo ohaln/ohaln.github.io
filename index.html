@@ -279,6 +279,18 @@ async function ensureRunning() {
   }
   return ctx.state === 'running';
 }
+// Contexte audio neuf à chaque alarme : créé micro fermé, il prend la route actuelle (l'enceinte)
+async function freshCtx() {
+  const old = { ctx, comp, master };
+  ctx = null;
+  try {
+    await ensureAudio();
+    if (await ensureRunning()) { try { old.ctx && old.ctx.close(); } catch (e) {} return true; }
+  } catch (e) {}
+  try { if (ctx) ctx.close(); } catch (e) {}
+  if (old.ctx && old.ctx.state !== 'closed') { ctx = old.ctx; comp = old.comp; master = old.master; return false; }  // échec : on garde l'ancien
+  ctx = null; await ensureAudio(); return false;
+}
 async function rebuildCtx() {          // contexte audio bloqué par iOS : on en recrée un propre
   try { ctx.close(); } catch (e) {}
   ctx = null; await ensureAudio(); await ensureRunning();
@@ -295,11 +307,17 @@ async function alarm(n) {
   try {
     closeMicOnly(); setSession('playback');
     tm.className = 'show'; tm.innerHTML = ico('volume') + 'Alarme en cours';
-    await wait(700); if (!live()) return;
+    await wait(1000); if (!live()) return;
+    await freshCtx();
     if (!(await ensureRunning())) await rebuildCtx();
-    await Promise.race([announce(n), wait(25000)]);   // jamais plus de 25 s
+    await Promise.race([(async () => {                // jamais plus de 25 s
+      await playAlarm(n); await wait(DUR[n] * 1000 + 250);
+      try { ctx.close(); } catch (e) {} ctx = null;   // libère la session audio pour la voix Apple
+      await speak(n);
+    })(), wait(25000)]);
     await wait(300); if (!live()) return;
     applySession();
+    await freshCtx();
     if (!(await ensureRunning())) await rebuildCtx();
     await withTimeout(openMic(), 6000);               // getUserMedia ne peut plus rester bloqué
     if (!live()) { if (!listening) closeMicOnly(); return; }
